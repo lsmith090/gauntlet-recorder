@@ -1,0 +1,418 @@
+package com.gauntletrecorder;
+
+import com.google.inject.Provides;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.time.OffsetDateTime;
+import java.util.HashMap;
+import java.util.Map;
+import javax.inject.Inject;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.Actor;
+import net.runelite.api.ChatMessageType;
+import net.runelite.api.Client;
+import net.runelite.api.GameObject;
+import net.runelite.api.GameState;
+import net.runelite.api.GroundObject;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.NPC;
+import net.runelite.api.Player;
+import net.runelite.api.Scene;
+import net.runelite.api.Tile;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.ActorDeath;
+import net.runelite.api.events.GameObjectSpawned;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.client.RuneLite;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+
+/**
+ * Records the per-tick spatial state of a Corrupted Gauntlet run to disk — the companion to the
+ * combat log, which has actions/damage but no positions.
+ *
+ * <p>Output: ~/.runelite/gauntlet-recorder/&lt;player&gt;/recorder-&lt;millis&gt;.txt — a fresh file per
+ * login session (like the Combat Logger), append-only, tab-delimited, one event per line. Every line starts {@code <gameTick>\t<wallClockISO>\t<TYPE>} so it aligns with the
+ * combat log (same tick counter) and stands alone by wall-clock. While inside the Gauntlet
+ * (varp 9178) each game tick emits the player tile, the boss tile+id, and every tornado tile;
+ * resources are logged once on spawn; every inventory change emits an INV delta line (the whole
+ * gather/craft/cook/potion loop, since a Gauntlet inventory holds nothing else) and every worn-gear
+ * change a WORN delta (catches equipped-gear upgrades INV can't see); the Hunllef/player dying emits
+ * KILL/DEATH. Every position carries five coord columns
+ * {@code tplX\ttplY\tplane\trawX\trawY}: template (un-instanced, shares the combat log's frame —
+ * the working frame for fusion) and raw (real instanced position, unique per tile — node dedup key).
+ *
+ * <p>M3: floor tiles are GroundObjects (crimson telegraph / orange damage, both Gauntlet variants —
+ * see {@link GauntletIds#isFloorTile}) — {@link #scanFloorTiles} logs every lit tile each
+ * boss-room tick as {@code FLOORTILE} (full hazard-grid state).
+ */
+@Slf4j
+@PluginDescriptor(
+	name = "Gauntlet Recorder"
+)
+public class GauntletRecorderPlugin extends Plugin
+{
+	private static final Path OUT_DIR = Paths.get(RuneLite.RUNELITE_DIR.getAbsolutePath(), "gauntlet-recorder");
+
+	@Inject
+	private Client client;
+
+	@Inject
+	private GauntletRecorderConfig config;
+
+	private boolean inRaid = false;
+	private boolean inBoss = false;
+	private Path outFile;   // per-session file, created on first login (the name needs the player)
+	private Map<Integer, Integer> inv = new HashMap<>();   // inventory baseline for delta logging, per raid
+	private Map<Integer, Integer> worn = new HashMap<>();  // worn-equipment baseline (catches worn upgrades)
+
+	@Override
+	protected void startUp() throws Exception
+	{
+		inRaid = false;
+		inBoss = false;
+		outFile = null;
+		log.info("Gauntlet Recorder started, log dir {}", OUT_DIR);
+	}
+
+	/**
+	 * Start a fresh per-session log file under a per-character folder — the same pattern the Combat
+	 * Logger uses ({@code <dir>/<player>/recorder-<millis>.txt}), so no single file grows unbounded
+	 * and a session's recorder file lines up with its combat_log file. Called once, on first login.
+	 */
+	private void createLogFile()
+	{
+		Player me = client.getLocalPlayer();
+		String name = me != null && me.getName() != null ? me.getName() : "unknown";
+		String safe = name.replaceAll("[^A-Za-z0-9._-]", "_");
+		outFile = OUT_DIR.resolve(safe).resolve("recorder-" + System.currentTimeMillis() + ".txt");
+	}
+
+	@Override
+	protected void shutDown() throws Exception
+	{
+		write(line("SHUTDOWN", "plugin unloaded"));
+	}
+
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged gameStateChanged)
+	{
+		if (gameStateChanged.getGameState() == GameState.LOGGED_IN)
+		{
+			// file creation AND the chat announce are deferred to onGameTick — at the moment LOGGED_IN
+			// fires the player name is often still null and the chat would land before the login
+			// messages (showing as the very first line). onGameTick runs a beat later, like the Combat
+			// Logger's reminder.
+			write(line("LOGIN", "logged in"));
+		}
+	}
+
+	@Subscribe
+	public void onGameTick(GameTick event)
+	{
+		Player me = client.getLocalPlayer();
+		if (client.getGameState() != GameState.LOGGED_IN || me == null)
+		{
+			return;
+		}
+		if (outFile == null && me.getName() != null)  // now the name is loaded, open the session file
+		{
+			createLogFile();
+			write(line("STARTUP", "plugin loaded"));
+			if (config.chatConfirm())  // announce here (a beat after login) so it isn't the first line
+			{
+				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "",
+					"<col=cc0000>Gauntlet Recorder is logging to .runelite/gauntlet-recorder</col>", null);
+			}
+		}
+
+		boolean nowRaid = varp(GauntletIds.VARP_RAID_ROOM) == 1;
+		boolean nowBoss = varp(GauntletIds.VARP_BOSS_ROOM) == 1;
+
+		StringBuilder sb = new StringBuilder();
+		if (nowRaid && !inRaid)
+		{
+			sb.append(line("GAUNTLET_ENTER", ""));
+			inv = snapshot(client.getItemContainer(InventoryID.INV));    // inventory-delta baseline
+			worn = snapshot(client.getItemContainer(InventoryID.WORN));  // worn-equipment baseline
+		}
+		if (!nowRaid && inRaid)
+		{
+			sb.append(line("GAUNTLET_EXIT", ""));
+		}
+		if (nowBoss && !inBoss)
+		{
+			sb.append(line("BOSS_ROOM_ENTER", ""));
+		}
+		inRaid = nowRaid;
+		inBoss = nowBoss;
+
+		if (nowRaid)
+		{
+			sb.append(line("PLAYER", posActor(me.getWorldLocation())));
+			for (NPC npc : client.getNpcs())
+			{
+				if (npc == null)
+				{
+					continue;
+				}
+				if (isBoss(npc))
+				{
+					sb.append(line("BOSS", posActor(npc.getWorldLocation()) + "\t" + npc.getId()));
+				}
+				else if (GauntletIds.isTornado(npc.getId()))
+				{
+					sb.append(line("TORNADO", posActor(npc.getWorldLocation()) + "\t" + npc.getId()));
+				}
+			}
+			if (nowBoss)
+			{
+				scanFloorTiles(sb);
+			}
+		}
+
+		if (sb.length() > 0)
+		{
+			write(sb.toString());
+		}
+	}
+
+	/**
+	 * Full per-tick telegraph grid: every tile on the player's plane carrying a crimson (36047) or
+	 * orange/damaging (36048) floor GroundObject. One FLOORTILE line per tile, id included so the
+	 * analysis can tell warning from damage — this is the reachability input (what is dangerous, and
+	 * what is about to be, each tick). Scanning the whole plane is ~104² cheap field reads.
+	 */
+	private void scanFloorTiles(StringBuilder sb)
+	{
+		Scene scene = client.getScene();
+		if (scene == null)
+		{
+			return;
+		}
+		Tile[][][] planes = scene.getTiles();
+		int plane = client.getPlane();
+		if (plane < 0 || plane >= planes.length)
+		{
+			return;
+		}
+		for (Tile[] col : planes[plane])
+		{
+			if (col == null)
+			{
+				continue;
+			}
+			for (Tile t : col)
+			{
+				if (t == null)
+				{
+					continue;
+				}
+				GroundObject g = t.getGroundObject();
+				if (g != null && GauntletIds.isFloorTile(g.getId()))
+				{
+					sb.append(line("FLOORTILE", posActor(t.getWorldLocation()) + "\t" + g.getId()));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Inventory + worn-equipment delta stream. You enter the Gauntlet empty, so the inventory holds
+	 * nothing but Gauntlet items; every change is a gather, craft, cook, potion-make or consumption
+	 * (logged as {@code INV}). The worn container ({@code WORN}) is logged the same way — it catches
+	 * gear/weapon upgrades done while equipped, which the inventory never sees (a T1→T2 armour upgrade
+	 * on worn gear is invisible to INV). Each line carries the player's tile and an {@code id:delta}
+	 * token per changed item (+ gained / − spent). No interpretation here — a craft is a resource down
+	 * and a product up in the same event; the offline analysis reads that.
+	 */
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged event)
+	{
+		if (!inRaid)
+		{
+			return;
+		}
+		if (event.getContainerId() == InventoryID.INV)
+		{
+			inv = writeDelta("INV", inv, snapshot(event.getItemContainer()));
+		}
+		else if (event.getContainerId() == InventoryID.WORN)
+		{
+			worn = writeDelta("WORN", worn, snapshot(event.getItemContainer()));
+		}
+	}
+
+	/** Diff a container snapshot against its baseline, log the nonzero deltas, return the new baseline. */
+	private Map<Integer, Integer> writeDelta(String type, Map<Integer, Integer> old, Map<Integer, Integer> now)
+	{
+		StringBuilder tokens = new StringBuilder();
+		java.util.Set<Integer> ids = new java.util.HashSet<>(now.keySet());
+		ids.addAll(old.keySet());
+		for (int id : ids)
+		{
+			int delta = now.getOrDefault(id, 0) - old.getOrDefault(id, 0);
+			if (delta != 0)
+			{
+				tokens.append("\t").append(id).append(":").append(delta);
+			}
+		}
+		if (tokens.length() > 0)
+		{
+			Player me = client.getLocalPlayer();
+			write(line(type, posActor(me == null ? null : me.getWorldLocation()) + tokens));
+		}
+		return now;
+	}
+
+	/** Self-mark the outcome: the Hunllef dying = KILL, the player dying = DEATH (no combat-log needed). */
+	@Subscribe
+	public void onActorDeath(ActorDeath event)
+	{
+		if (!inRaid)
+		{
+			return;
+		}
+		Actor a = event.getActor();
+		if (a == client.getLocalPlayer())
+		{
+			write(line("DEATH", posActor(a.getWorldLocation())));
+		}
+		else if (a instanceof NPC && isBoss((NPC) a))
+		{
+			write(line("KILL", posActor(a.getWorldLocation())));
+		}
+	}
+
+	/** Full inventory as id -> quantity (stacks summed). */
+	private static Map<Integer, Integer> snapshot(ItemContainer c)
+	{
+		Map<Integer, Integer> m = new HashMap<>();
+		if (c != null)
+		{
+			for (Item it : c.getItems())
+			{
+				if (it.getId() >= 0)
+				{
+					m.merge(it.getId(), it.getQuantity(), Integer::sum);
+				}
+			}
+		}
+		return m;
+	}
+
+	@Subscribe
+	public void onGameObjectSpawned(GameObjectSpawned event)
+	{
+		if (varp(GauntletIds.VARP_RAID_ROOM) != 1)
+		{
+			return;
+		}
+		GameObject go = event.getGameObject();
+		String type = GauntletIds.resourceType(go.getId());
+		if (type != null)
+		{
+			write(line("RESOURCE", posActor(go.getWorldLocation()) + "\t" + go.getId() + "\t" + type));
+		}
+	}
+
+	private int varp(int id)
+	{
+		try
+		{
+			return client.getVarbitValue(client.getVarps(), id);
+		}
+		catch (RuntimeException ignored)
+		{
+			return 0;
+		}
+	}
+
+	private static boolean isBoss(NPC npc)
+	{
+		String name = npc.getName();
+		return name != null && name.matches("(Crystalline|Corrupted) Hunllef");
+	}
+
+	/**
+	 * Five coord columns: {@code tplX\ttplY\tplane\trawX\trawY}. Both roles are settled (2026-07-09):
+	 *
+	 * <p><b>Template</b> (tpl*) un-instances via {@code fromLocalInstance} — the SAME transform the
+	 * combat logger uses, so those columns share its coordinate frame (verified delta (0,0)). It is
+	 * the working frame for all downstream fusion: arena hazard layers, gather/node markers, env-hit
+	 * contact attribution. Template space reuses one room stamp across many instance rooms, so a
+	 * coord alone can't say which 7×7 room it's in — the parser resolves room identity from the
+	 * solved route instead.
+	 *
+	 * <p><b>Raw</b> (raw*) is the actor's real position in the instanced region — unique per physical
+	 * tile. It did NOT pan out as a direct room-placement shortcut (the combat-log world solve stayed);
+	 * it's the resource-dedup key, and that is load-bearing: measured across 16 recorded runs, 6 had
+	 * two physically distinct nodes collide on one template tile (rooms sharing a stamp) — tpl-only
+	 * dedup would merge those. Also the collapse-free ground truth for forensic cross-checks.
+	 */
+	private String posActor(WorldPoint worldLoc)
+	{
+		if (worldLoc == null)
+		{
+			return "\t\t\t\t";
+		}
+		LocalPoint lp = LocalPoint.fromWorld(client, worldLoc);
+		return fmt(lp == null ? null : WorldPoint.fromLocalInstance(client, lp), worldLoc);
+	}
+
+	private static String fmt(WorldPoint tpl, WorldPoint raw)
+	{
+		String t = tpl == null ? "\t\t" : tpl.getX() + "\t" + tpl.getY() + "\t" + tpl.getPlane();
+		String r = raw == null ? "\t" : raw.getX() + "\t" + raw.getY();
+		return t + "\t" + r;
+	}
+
+	/** One tab-delimited line: gameTick, local wall-clock ISO (offset), TYPE, then the given body.
+	 * Local (not UTC) so it lines up with the Combat Logger's local timestamps for the tick join. */
+	private String line(String type, String body)
+	{
+		int tick = client.getGameState() == GameState.LOGGED_IN ? client.getTickCount() : -1;
+		String row = tick + "\t" + OffsetDateTime.now() + "\t" + type;
+		if (body != null && !body.isEmpty())
+		{
+			row += "\t" + body;
+		}
+		return row + System.lineSeparator();
+	}
+
+	/** Append a block (one or more complete lines). Best-effort: never throw into the client. */
+	private void write(String block)
+	{
+		if (outFile == null)
+		{
+			return;   // nothing to log before the first login creates the session file
+		}
+		try
+		{
+			Files.createDirectories(outFile.getParent());
+			Files.write(outFile, block.getBytes(StandardCharsets.UTF_8),
+				StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+		}
+		catch (IOException e)
+		{
+			log.warn("Gauntlet Recorder could not write to {}", outFile, e);
+		}
+	}
+
+	@Provides
+	GauntletRecorderConfig provideConfig(ConfigManager configManager)
+	{
+		return configManager.getConfig(GauntletRecorderConfig.class);
+	}
+}
