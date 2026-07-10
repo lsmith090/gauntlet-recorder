@@ -13,6 +13,8 @@ What it records:
   for studying prep routes against what was actually available.
 - **Inventory and equipment changes** — the full prep loop (gathering, crafting, cooking,
   potion-making, gear upgrades) as item deltas.
+- **NPC animations and projectiles** — every NPC animation change and each projectile once,
+  with ids, so boss attack styles and special attacks can be read directly rather than inferred.
 - **Run boundaries and outcome** — Gauntlet enter/exit, boss-room entry, kill or death.
 
 Logs are written to `.runelite/gauntlet-recorder/<player>/`, one file per session. Each line is

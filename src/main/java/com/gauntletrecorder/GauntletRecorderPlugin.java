@@ -22,14 +22,17 @@ import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
+import net.runelite.api.Projectile;
 import net.runelite.api.Scene;
 import net.runelite.api.Tile;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
+import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.RuneLite;
 import net.runelite.client.config.ConfigManager;
@@ -48,7 +51,8 @@ import net.runelite.client.plugins.PluginDescriptor;
  * resources are logged once on spawn; every inventory change emits an INV delta line (the whole
  * gather/craft/cook/potion loop, since a Gauntlet inventory holds nothing else) and every worn-gear
  * change a WORN delta (catches equipped-gear upgrades INV can't see); the Hunllef/player dying emits
- * KILL/DEATH. Every position carries five coord columns
+ * KILL/DEATH; NPC animation changes emit ANIM and each new projectile emits PROJ (attack style,
+ * stomps and the prayer-disabling attack as observations rather than cadence inference). Every position carries five coord columns
  * {@code tplX\ttplY\tplane\trawX\trawY}: template (un-instanced, shares the combat log's frame —
  * the working frame for fusion) and raw (real instanced position, unique per tile — node dedup key).
  *
@@ -75,6 +79,9 @@ public class GauntletRecorderPlugin extends Plugin
 	private Path outFile;   // per-session file, created on first login (the name needs the player)
 	private Map<Integer, Integer> inv = new HashMap<>();   // inventory baseline for delta logging, per raid
 	private Map<Integer, Integer> worn = new HashMap<>();  // worn-equipment baseline (catches worn upgrades)
+	// projectiles already logged — weak refs, entries vanish when the client drops the projectile
+	private final java.util.Set<Projectile> seenProjectiles =
+		java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
 	@Override
 	protected void startUp() throws Exception
@@ -265,6 +272,54 @@ public class GauntletRecorderPlugin extends Plugin
 			write(line(type, posActor(me == null ? null : me.getWorldLocation()) + tokens));
 		}
 		return now;
+	}
+
+	/**
+	 * NPC animation stream — a raw observation per change, no interpretation. The Hunllef's attack
+	 * (8419), stomp (8420) and style-switch (8754 to-mage / 8755 to-range) animations are the ground
+	 * truth for attack style and stomp timing, which offline analysis otherwise has to infer from
+	 * hitsplat cadence; demi-boss and other NPC animations come along for free. Idle resets (-1)
+	 * are skipped. Player animations are not logged — the Combat Logger already records those.
+	 */
+	@Subscribe
+	public void onAnimationChanged(AnimationChanged event)
+	{
+		if (!inRaid || !(event.getActor() instanceof NPC))
+		{
+			return;
+		}
+		NPC npc = (NPC) event.getActor();
+		int anim = npc.getAnimation();
+		if (anim >= 0)
+		{
+			write(line("ANIM", posActor(npc.getWorldLocation())
+				+ "\t" + npc.getId() + "\t" + npc.getIndex() + "\t" + anim));
+		}
+	}
+
+	/**
+	 * Projectile stream — one line per projectile at first sighting (ProjectileMoved fires every
+	 * tick a projectile is alive; the weak set dedups without touching cycle arithmetic). The
+	 * Hunllef's magic, ranged and prayer-disabling attacks are distinct projectile ids, so attack
+	 * style becomes an observation instead of a cadence fit. Carries the target tile, the firing
+	 * NPC's id (blank if not an NPC) and whether it targets the player.
+	 */
+	@Subscribe
+	public void onProjectileMoved(ProjectileMoved event)
+	{
+		if (!inRaid)
+		{
+			return;
+		}
+		Projectile p = event.getProjectile();
+		if (!seenProjectiles.add(p))
+		{
+			return;
+		}
+		Actor src = p.getSourceActor();
+		String srcId = src instanceof NPC ? String.valueOf(((NPC) src).getId()) : "";
+		String atMe = p.getTargetActor() == client.getLocalPlayer() && client.getLocalPlayer() != null ? "1" : "0";
+		write(line("PROJ", posActor(p.getTargetPoint()) + "\t" + p.getId() + "\t" + srcId + "\t" + atMe));
 	}
 
 	/** Self-mark the outcome: the Hunllef dying = KILL, the player dying = DEATH (no combat-log needed). */
