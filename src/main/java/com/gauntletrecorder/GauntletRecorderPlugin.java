@@ -28,7 +28,6 @@ import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.GameObjectSpawned;
-import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.gameval.InventoryID;
@@ -105,18 +104,10 @@ public class GauntletRecorderPlugin extends Plugin
 		write(line("SHUTDOWN", "plugin unloaded"));
 	}
 
-	@Subscribe
-	public void onGameStateChanged(GameStateChanged gameStateChanged)
-	{
-		if (gameStateChanged.getGameState() == GameState.LOGGED_IN)
-		{
-			// file creation AND the chat announce are deferred to onGameTick — at the moment LOGGED_IN
-			// fires the player name is often still null and the chat would land before the login
-			// messages (showing as the very first line). onGameTick runs a beat later, like the Combat
-			// Logger's reminder.
-			write(line("LOGIN", "logged in"));
-		}
-	}
+	// No GameStateChanged handler: LOGGED_IN fires after EVERY scene load (zone changes, teleports),
+	// not just real logins, so a LOGIN line there is noise. File creation and the chat announce are
+	// deferred to onGameTick anyway — at LOGGED_IN the player name is often still null and the chat
+	// would land before the login messages.
 
 	@Subscribe
 	public void onGameTick(GameTick event)
