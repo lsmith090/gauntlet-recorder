@@ -15,6 +15,8 @@ What it records:
   potion-making, gear upgrades) as item deltas.
 - **NPC animations and projectiles** - every NPC animation change and each projectile once,
   with ids, so boss attack styles and special attacks can be read directly rather than inferred.
+- **Boss HP, every tick** - the raw HP-HUD data alongside the overhead health bar, so exact
+  boss HP over the fight is recoverable, not modeled from damage.
 - **Run boundaries and outcome** - Gauntlet enter/exit, boss-room entry, kill or death.
 
 Logs are written to `.runelite/gauntlet-recorder/<player>/`, one file per session. Each line is
