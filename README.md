@@ -1,21 +1,21 @@
 # Gauntlet Recorder
 
 A flight recorder for Gauntlet runs. Records each run (regular and Corrupted) to a plain-text log
-for after-the-fact analysis — no overlay, nothing to configure: install, enter the Gauntlet, and it
+for after-the-fact analysis - no overlay, nothing to configure: install, enter the Gauntlet, and it
 starts recording.
 
 What it records:
 
-- **Positions, every tick** — you, the Hunllef, every tornado, and every lit floor tile
+- **Positions, every tick** - you, the Hunllef, every tornado, and every lit floor tile
   (crimson telegraph and damaging orange), so a fight can be reconstructed in space:
   where the hazards were, and where you stood.
-- **Resource nodes** — every ore, phren, fish, grym, and linum node as its room loads,
+- **Resource nodes** - every ore, phren, fish, grym, and linum node as its room loads,
   for studying prep routes against what was actually available.
-- **Inventory and equipment changes** — the full prep loop (gathering, crafting, cooking,
+- **Inventory and equipment changes** - the full prep loop (gathering, crafting, cooking,
   potion-making, gear upgrades) as item deltas.
-- **NPC animations and projectiles** — every NPC animation change and each projectile once,
+- **NPC animations and projectiles** - every NPC animation change and each projectile once,
   with ids, so boss attack styles and special attacks can be read directly rather than inferred.
-- **Run boundaries and outcome** — Gauntlet enter/exit, boss-room entry, kill or death.
+- **Run boundaries and outcome** - Gauntlet enter/exit, boss-room entry, kill or death.
 
 Logs are written to `.runelite/gauntlet-recorder/<player>/`, one file per session. Each line is
 tab-delimited and starts with the game tick and a timestamp, so events line up with any other
@@ -23,4 +23,4 @@ tick-stamped log you keep.
 
 ## License
 
-BSD 2-Clause — see [LICENSE](LICENSE).
+BSD 2-Clause - see [LICENSE](LICENSE).

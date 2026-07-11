@@ -12,6 +12,7 @@ final class GauntletIds
 
 	static final int VARP_BOSS_ROOM = 9177;   // == 1 while inside the Hunllef arena
 	static final int VARP_RAID_ROOM = 9178;   // == 1 anywhere inside the Gauntlet
+	static final int VARBIT_BOSS_HP = 6099;   // boss health bar current HP (Varbits.BOSS_HEALTH_CURRENT) - exact, server-pushed
 
 	static final int[] TORNADO_NPCS = {9025, 9039};
 

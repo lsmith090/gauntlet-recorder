@@ -167,7 +167,10 @@ public class GauntletRecorderPlugin extends Plugin
 				}
 				if (isBoss(npc))
 				{
-					sb.append(line("BOSS", posActor(npc.getWorldLocation()) + "\t" + npc.getId()));
+					// hp = boss health bar varbit: exact current HP (1000..0), giving analysis real
+					// phase boundaries and simultaneous-KO detection instead of a regen model
+					sb.append(line("BOSS", posActor(npc.getWorldLocation()) + "\t" + npc.getId()
+						+ "\t" + varp(GauntletIds.VARBIT_BOSS_HP)));
 				}
 				else if (GauntletIds.isTornado(npc.getId()))
 				{
