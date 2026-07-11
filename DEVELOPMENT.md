@@ -47,7 +47,7 @@ Position lines carry five columns: `tplX  tplY  plane  rawX  rawY`.
 | TYPE | fields | when |
 |------|--------|------|
 | `PLAYER` | coords | every tick inside the Gauntlet |
-| `BOSS` | coords, npcId, hp | every tick (npcId 9035-9038 encodes attack style; hp = exact current HP from the boss health bar varbit 6099, 1000..0 - absent in pre-0.2.0 logs) |
+| `BOSS` | coords, npcId, hpInfo, ratio, scale | every tick (npcId 9035-9038 encodes attack style; hpInfo = raw HP-HUD varp 1682, packing decoded offline; ratio/scale = overhead health bar. All three absent in pre-0.2.0 logs; varbit 6099 was tried first and reads 0 in the Gauntlet) |
 | `TORNADO` | coords, npcId | every tick, one line per live tornado |
 | `RESOURCE` | coords, objId, type | once on spawn (ore / phren / fish / grym / linum) |
 | `INV` | player coords, then `itemId:delta` per changed item | on every inventory change in the raid - the full gather/craft/cook/potion loop (+ gained, - spent), tagged with the player's tile |

@@ -167,10 +167,11 @@ public class GauntletRecorderPlugin extends Plugin
 				}
 				if (isBoss(npc))
 				{
-					// hp = boss health bar varbit: exact current HP (1000..0), giving analysis real
-					// phase boundaries and simultaneous-KO detection instead of a regen model
+					// three raw candidate HP feeds, decoded offline: the HP-HUD varp (packing
+					// unverified) and the overhead-bar ratio/scale. Varbit 6099 was 0 all fight in CG.
 					sb.append(line("BOSS", posActor(npc.getWorldLocation()) + "\t" + npc.getId()
-						+ "\t" + varp(GauntletIds.VARBIT_BOSS_HP)));
+						+ "\t" + rawVarp(GauntletIds.VARP_HPBAR_HUD_INFO)
+						+ "\t" + npc.getHealthRatio() + "\t" + npc.getHealthScale()));
 				}
 				else if (GauntletIds.isTornado(npc.getId()))
 				{
@@ -385,6 +386,18 @@ public class GauntletRecorderPlugin extends Plugin
 		catch (RuntimeException ignored)
 		{
 			return 0;
+		}
+	}
+
+	private int rawVarp(int id)
+	{
+		try
+		{
+			return client.getVarpValue(id);
+		}
+		catch (RuntimeException ignored)
+		{
+			return -1;
 		}
 	}
 
