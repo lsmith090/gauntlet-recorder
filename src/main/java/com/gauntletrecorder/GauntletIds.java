@@ -2,7 +2,7 @@ package com.gauntletrecorder;
 
 /**
  * Object / NPC / varp ids for The Gauntlet. Lifted from the all-in-one Gauntlet plugin
- * (github.com/kThisIsCvpv/gauntlet, BSD-2) — both Normal and Corrupted variants listed, since a
+ * (github.com/kThisIsCvpv/gauntlet, BSD-2) - both Normal and Corrupted variants listed, since a
  * run is one or the other. The Hunllef itself is matched by name, not id, because its id (9035-9038)
  * cycles with its overhead prayer and we log that id as the boss's current style.
  */
@@ -49,7 +49,7 @@ final class GauntletIds
 	{
 		// Regular-variant ids (35967-75) were mis-paired: the map read them scrambled so only phren
 		// (35969) landed on the right type. Corrected against harvest positions across every recorded
-		// run — both variants run sequentially ore/phren/fish/grym/linum. (Corrupted runs log the
+		// run - both variants run sequentially ore/phren/fish/grym/linum. (Corrupted runs log the
 		// 359xx ids in practice; the 360xx entries are kept for the regular Gauntlet.)
 		switch (id)
 		{

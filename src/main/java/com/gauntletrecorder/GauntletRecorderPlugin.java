@@ -41,10 +41,10 @@ import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 
 /**
- * Records the per-tick spatial state of a Corrupted Gauntlet run to disk — the companion to the
+ * Records the per-tick spatial state of a Corrupted Gauntlet run to disk - the companion to the
  * combat log, which has actions/damage but no positions.
  *
- * <p>Output: ~/.runelite/gauntlet-recorder/&lt;player&gt;/recorder-&lt;millis&gt;.txt — a fresh file per
+ * <p>Output: ~/.runelite/gauntlet-recorder/&lt;player&gt;/recorder-&lt;millis&gt;.txt - a fresh file per
  * login session (like the Combat Logger), append-only, tab-delimited, one event per line. Every line starts {@code <gameTick>\t<wallClockISO>\t<TYPE>} so it aligns with the
  * combat log (same tick counter) and stands alone by wall-clock. While inside the Gauntlet
  * (varp 9178) each game tick emits the player tile, the boss tile+id, and every tornado tile;
@@ -53,11 +53,11 @@ import net.runelite.client.plugins.PluginDescriptor;
  * change a WORN delta (catches equipped-gear upgrades INV can't see); the Hunllef/player dying emits
  * KILL/DEATH; NPC animation changes emit ANIM and each new projectile emits PROJ (attack style,
  * stomps and the prayer-disabling attack as observations rather than cadence inference). Every position carries five coord columns
- * {@code tplX\ttplY\tplane\trawX\trawY}: template (un-instanced, shares the combat log's frame —
- * the working frame for fusion) and raw (real instanced position, unique per tile — node dedup key).
+ * {@code tplX\ttplY\tplane\trawX\trawY}: template (un-instanced, shares the combat log's frame -
+ * the working frame for fusion) and raw (real instanced position, unique per tile - node dedup key).
  *
- * <p>M3: floor tiles are GroundObjects (crimson telegraph / orange damage, both Gauntlet variants —
- * see {@link GauntletIds#isFloorTile}) — {@link #scanFloorTiles} logs every lit tile each
+ * <p>M3: floor tiles are GroundObjects (crimson telegraph / orange damage, both Gauntlet variants -
+ * see {@link GauntletIds#isFloorTile}) - {@link #scanFloorTiles} logs every lit tile each
  * boss-room tick as {@code FLOORTILE} (full hazard-grid state).
  */
 @Slf4j
@@ -79,7 +79,7 @@ public class GauntletRecorderPlugin extends Plugin
 	private Path outFile;   // per-session file, created on first login (the name needs the player)
 	private Map<Integer, Integer> inv = new HashMap<>();   // inventory baseline for delta logging, per raid
 	private Map<Integer, Integer> worn = new HashMap<>();  // worn-equipment baseline (catches worn upgrades)
-	// projectiles already logged — weak refs, entries vanish when the client drops the projectile
+	// projectiles already logged - weak refs, entries vanish when the client drops the projectile
 	private final java.util.Set<Projectile> seenProjectiles =
 		java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
@@ -93,7 +93,7 @@ public class GauntletRecorderPlugin extends Plugin
 	}
 
 	/**
-	 * Start a fresh per-session log file under a per-character folder — the same pattern the Combat
+	 * Start a fresh per-session log file under a per-character folder - the same pattern the Combat
 	 * Logger uses ({@code <dir>/<player>/recorder-<millis>.txt}), so no single file grows unbounded
 	 * and a session's recorder file lines up with its combat_log file. Called once, on first login.
 	 */
@@ -113,7 +113,7 @@ public class GauntletRecorderPlugin extends Plugin
 
 	// No GameStateChanged handler: LOGGED_IN fires after EVERY scene load (zone changes, teleports),
 	// not just real logins, so a LOGIN line there is noise. File creation and the chat announce are
-	// deferred to onGameTick anyway — at LOGGED_IN the player name is often still null and the chat
+	// deferred to onGameTick anyway - at LOGGED_IN the player name is often still null and the chat
 	// would land before the login messages.
 
 	@Subscribe
@@ -189,8 +189,8 @@ public class GauntletRecorderPlugin extends Plugin
 	/**
 	 * Full per-tick telegraph grid: every tile on the player's plane carrying a crimson (36047) or
 	 * orange/damaging (36048) floor GroundObject. One FLOORTILE line per tile, id included so the
-	 * analysis can tell warning from damage — this is the reachability input (what is dangerous, and
-	 * what is about to be, each tick). Scanning the whole plane is ~104² cheap field reads.
+	 * analysis can tell warning from damage - this is the reachability input (what is dangerous, and
+	 * what is about to be, each tick). Scanning the whole plane is ~104^2 cheap field reads.
 	 */
 	private void scanFloorTiles(StringBuilder sb)
 	{
@@ -229,10 +229,10 @@ public class GauntletRecorderPlugin extends Plugin
 	/**
 	 * Inventory + worn-equipment delta stream. You enter the Gauntlet empty, so the inventory holds
 	 * nothing but Gauntlet items; every change is a gather, craft, cook, potion-make or consumption
-	 * (logged as {@code INV}). The worn container ({@code WORN}) is logged the same way — it catches
-	 * gear/weapon upgrades done while equipped, which the inventory never sees (a T1→T2 armour upgrade
+	 * (logged as {@code INV}). The worn container ({@code WORN}) is logged the same way - it catches
+	 * gear/weapon upgrades done while equipped, which the inventory never sees (a T1->T2 armour upgrade
 	 * on worn gear is invisible to INV). Each line carries the player's tile and an {@code id:delta}
-	 * token per changed item (+ gained / − spent). No interpretation here — a craft is a resource down
+	 * token per changed item (+ gained / - spent). No interpretation here - a craft is a resource down
 	 * and a product up in the same event; the offline analysis reads that.
 	 */
 	@Subscribe
@@ -275,11 +275,11 @@ public class GauntletRecorderPlugin extends Plugin
 	}
 
 	/**
-	 * NPC animation stream — a raw observation per change, no interpretation. The Hunllef's attack
+	 * NPC animation stream - a raw observation per change, no interpretation. The Hunllef's attack
 	 * (8419), stomp (8420) and style-switch (8754 to-mage / 8755 to-range) animations are the ground
 	 * truth for attack style and stomp timing, which offline analysis otherwise has to infer from
 	 * hitsplat cadence; demi-boss and other NPC animations come along for free. Idle resets (-1)
-	 * are skipped. Player animations are not logged — the Combat Logger already records those.
+	 * are skipped. Player animations are not logged - the Combat Logger already records those.
 	 */
 	@Subscribe
 	public void onAnimationChanged(AnimationChanged event)
@@ -298,7 +298,7 @@ public class GauntletRecorderPlugin extends Plugin
 	}
 
 	/**
-	 * Projectile stream — one line per projectile at first sighting (ProjectileMoved fires every
+	 * Projectile stream - one line per projectile at first sighting (ProjectileMoved fires every
 	 * tick a projectile is alive; the weak set dedups without touching cycle arithmetic). The
 	 * Hunllef's magic, ranged and prayer-disabling attacks are distinct projectile ids, so attack
 	 * style becomes an observation instead of a cadence fit. Carries the target tile, the firing
@@ -394,17 +394,17 @@ public class GauntletRecorderPlugin extends Plugin
 	/**
 	 * Five coord columns: {@code tplX\ttplY\tplane\trawX\trawY}. Both roles are settled (2026-07-09):
 	 *
-	 * <p><b>Template</b> (tpl*) un-instances via {@code fromLocalInstance} — the SAME transform the
+	 * <p><b>Template</b> (tpl*) un-instances via {@code fromLocalInstance} - the SAME transform the
 	 * combat logger uses, so those columns share its coordinate frame (verified delta (0,0)). It is
 	 * the working frame for all downstream fusion: arena hazard layers, gather/node markers, env-hit
 	 * contact attribution. Template space reuses one room stamp across many instance rooms, so a
-	 * coord alone can't say which 7×7 room it's in — the parser resolves room identity from the
+	 * coord alone can't say which 7x7 room it's in - the parser resolves room identity from the
 	 * solved route instead.
 	 *
-	 * <p><b>Raw</b> (raw*) is the actor's real position in the instanced region — unique per physical
+	 * <p><b>Raw</b> (raw*) is the actor's real position in the instanced region - unique per physical
 	 * tile. It did NOT pan out as a direct room-placement shortcut (the combat-log world solve stayed);
 	 * it's the resource-dedup key, and that is load-bearing: measured across 16 recorded runs, 6 had
-	 * two physically distinct nodes collide on one template tile (rooms sharing a stamp) — tpl-only
+	 * two physically distinct nodes collide on one template tile (rooms sharing a stamp) - tpl-only
 	 * dedup would merge those. Also the collapse-free ground truth for forensic cross-checks.
 	 */
 	private String posActor(WorldPoint worldLoc)
