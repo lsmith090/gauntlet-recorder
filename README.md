@@ -13,6 +13,8 @@ What it records:
   for studying prep routes against what was actually available.
 - **Inventory and equipment changes** - the full prep loop (gathering, crafting, cooking,
   potion-making, gear upgrades) as item deltas.
+- **Game-object clicks and system messages** - raw Gauntlet interactions and non-player action
+  feedback, so room reveals and other signals can be matched after a run without recording chat.
 - **NPC animations and projectiles** - every NPC animation change and each projectile once,
   with ids, so boss attack styles and special attacks can be read directly rather than inferred.
 - **Boss HP, every tick** - the raw HP-HUD data alongside the overhead health bar, so exact

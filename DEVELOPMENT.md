@@ -50,6 +50,8 @@ Position lines carry five columns: `tplX  tplY  plane  rawX  rawY`.
 | `BOSS` | coords, npcId, hpInfo, ratio, scale | every tick (npcId 9035-9038 encodes attack style; hpInfo = raw HP-HUD varp 1682, packing decoded offline; ratio/scale = overhead health bar. All three absent in pre-0.2.0 logs; varbit 6099 was tried first and reads 0 in the Gauntlet) |
 | `TORNADO` | coords, npcId | every tick, one line per live tornado |
 | `RESOURCE` | coords, objId, type | once on spawn (ore / phren / fish / grym / linum) |
+| `OBJECT_CLICK` | target coords, objId, menuAction, option, target | on any game-object interaction inside the Gauntlet; a click is an attempt, not proof the action succeeded |
+| `GAME_MESSAGE` | chatType, message | on `GAMEMESSAGE` or `SPAM` inside the Gauntlet; player/public/private/friends/clan chat is excluded |
 | `INV` | player coords, then `itemId:delta` per changed item | on every inventory change in the raid - the full gather/craft/cook/potion loop (+ gained, - spent), tagged with the player's tile |
 | `WORN` | player coords, then `itemId:delta` per changed item | on every worn-equipment change - catches gear/weapon upgrades done while equipped (invisible to `INV`), so the actual worn tier is recoverable |
 | `KILL` / `DEATH` | coords | on `ActorDeath` - the Hunllef dying (KILL) or the player dying (DEATH); self-marks the run outcome without the combat log |
