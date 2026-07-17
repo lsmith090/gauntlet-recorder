@@ -17,6 +17,9 @@ What it records:
   feedback, so room reveals and other signals can be matched after a run without recording chat.
 - **NPC animations and projectiles** - every NPC animation change and each projectile once,
   with ids, so boss attack styles and special attacks can be read directly rather than inferred.
+- **NPC scene entry/exit** - each NPC's spawn and despawn, plus a sweep of NPCs already present
+  at Gauntlet entry. Purely a disk log for after-the-fact analysis (this plugin has no overlay);
+  nothing is shown in-game.
 - **Boss HP, every tick** - the raw HP-HUD data alongside the overhead health bar, so exact
   boss HP over the fight is recoverable, not modeled from damage.
 - **Run boundaries and outcome** - Gauntlet enter/exit, boss-room entry, kill or death.

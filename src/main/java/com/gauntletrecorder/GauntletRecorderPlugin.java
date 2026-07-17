@@ -37,6 +37,8 @@ import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.RuneLite;
@@ -58,7 +60,9 @@ import net.runelite.client.plugins.PluginDescriptor;
  * change a WORN delta (catches equipped-gear upgrades INV can't see); game-object clicks and
  * non-player system messages are recorded as separate raw observations; the Hunllef/player dying emits
  * KILL/DEATH; NPC animation changes emit ANIM and each new projectile emits PROJ (attack style,
- * stomps and the prayer-disabling attack as observations rather than cadence inference). Every position carries five coord columns
+ * stomps and the prayer-disabling attack as observations rather than cadence inference); NPC
+ * scene entry/exit emits NPC_SPAWN/NPC_DESPAWN plus an NPC_SEEN sweep at raid entry (when a
+ * demi-boss becomes visible - preloaded vs revealed-at-door-open - is answered offline). Every position carries five coord columns
  * {@code tplX\ttplY\tplane\trawX\trawY}: template (un-instanced, shares the combat log's frame -
  * the working frame for fusion) and raw (real instanced position, unique per tile - node dedup key).
  *
@@ -150,6 +154,16 @@ public class GauntletRecorderPlugin extends Plugin
 			sb.append(line("GAUNTLET_ENTER", ""));
 			inv = snapshot(client.getItemContainer(InventoryID.INV));    // inventory-delta baseline
 			worn = snapshot(client.getItemContainer(InventoryID.WORN));  // worn-equipment baseline
+			// NPCs already in scene before the raid varp flipped - their NpcSpawned events fired
+			// while the gate below still read 0, so sweep them once at entry (the entry board).
+			for (NPC npc : client.getNpcs())
+			{
+				if (npc != null)
+				{
+					sb.append(line("NPC_SEEN", posActor(npc.getWorldLocation())
+						+ "\t" + npc.getId() + "\t" + npc.getIndex()));
+				}
+			}
 		}
 		if (!nowRaid && inRaid)
 		{
@@ -305,6 +319,39 @@ public class GauntletRecorderPlugin extends Plugin
 			write(line("ANIM", posActor(npc.getWorldLocation())
 				+ "\t" + npc.getId() + "\t" + npc.getIndex() + "\t" + anim));
 		}
+	}
+
+	/**
+	 * NPC visibility stream - raw spawn/despawn observations, no interpretation. Whether a
+	 * demi-boss enters the scene at raid entry (preloaded) or only when its corridor is opened is
+	 * exactly the open question this stream answers; offline analysis joins each spawn to the
+	 * room-reveal timeline and only credits what was legitimately visible at each moment. Gated on
+	 * the live raid varp (like RESOURCE) so scene-load spawns during the entry transition are kept;
+	 * anything that entered the scene before the varp flipped is covered by the NPC_SEEN entry
+	 * sweep in onGameTick. Nothing here is surfaced in-game - append-only disk log, no overlay.
+	 */
+	@Subscribe
+	public void onNpcSpawned(NpcSpawned event)
+	{
+		if (varp(GauntletIds.VARP_RAID_ROOM) != 1)
+		{
+			return;
+		}
+		NPC npc = event.getNpc();
+		write(line("NPC_SPAWN", posActor(npc.getWorldLocation())
+			+ "\t" + npc.getId() + "\t" + npc.getIndex()));
+	}
+
+	@Subscribe
+	public void onNpcDespawned(NpcDespawned event)
+	{
+		if (varp(GauntletIds.VARP_RAID_ROOM) != 1)
+		{
+			return;
+		}
+		NPC npc = event.getNpc();
+		write(line("NPC_DESPAWN", posActor(npc.getWorldLocation())
+			+ "\t" + npc.getId() + "\t" + npc.getIndex()));
 	}
 
 	/**

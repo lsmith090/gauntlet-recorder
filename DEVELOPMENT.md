@@ -54,6 +54,8 @@ Position lines carry five columns: `tplX  tplY  plane  rawX  rawY`.
 | `GAME_MESSAGE` | chatType, message | on `GAMEMESSAGE` or `SPAM` inside the Gauntlet; player/public/private/friends/clan chat is excluded |
 | `INV` | player coords, then `itemId:delta` per changed item | on every inventory change in the raid - the full gather/craft/cook/potion loop (+ gained, - spent), tagged with the player's tile |
 | `WORN` | player coords, then `itemId:delta` per changed item | on every worn-equipment change - catches gear/weapon upgrades done while equipped (invisible to `INV`), so the actual worn tier is recoverable |
+| `NPC_SPAWN` / `NPC_DESPAWN` | coords, npcId, npcIndex | on `NpcSpawned`/`NpcDespawned` inside the Gauntlet - when an NPC enters/leaves the client scene. Whether demi-bosses preload at raid entry or appear at door-open is decided offline from this stream joined to room reveals |
+| `NPC_SEEN` | coords, npcId, npcIndex | once per NPC already in scene at `GAUNTLET_ENTER` - covers spawn events that fired before the raid varp flipped |
 | `KILL` / `DEATH` | coords | on `ActorDeath` - the Hunllef dying (KILL) or the player dying (DEATH); self-marks the run outcome without the combat log |
 | `FLOORTILE` | coords, id | every crimson (36047) or orange (36048) tile, each boss-room tick |
 | `GROUND` | coords, objId | boss-room ground-object discovery dump - off by default |
