@@ -22,6 +22,10 @@ What it records:
   nothing is shown in-game.
 - **Boss HP, every tick** - the raw HP-HUD data alongside the overhead health bar, so exact
   boss HP over the fight is recoverable, not modeled from damage.
+- **Hitsplats, player animations, vitals and prayers** - every damage/heal splat on any actor,
+  the player's own animation changes, HP/prayer levels on change (with an entry baseline), and
+  prayer toggles as per-tick deltas - so damage dealt/taken, attack method and prayer usage are
+  all recorded here too, with no companion combat-log plugin required.
 - **Run boundaries and outcome** - Gauntlet enter/exit, boss-room entry, kill or death.
 
 Logs are written to `.runelite/gauntlet-recorder/<player>/`, one file per session. Each line is

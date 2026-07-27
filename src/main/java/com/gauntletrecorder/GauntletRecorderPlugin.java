@@ -8,8 +8,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
@@ -18,14 +21,17 @@ import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.GroundObject;
+import net.runelite.api.Hitsplat;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
+import net.runelite.api.Prayer;
 import net.runelite.api.Projectile;
 import net.runelite.api.Scene;
+import net.runelite.api.Skill;
 import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
@@ -35,11 +41,13 @@ import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.ProjectileMoved;
+import net.runelite.api.events.StatChanged;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.RuneLite;
 import net.runelite.client.config.ConfigManager;
@@ -62,7 +70,10 @@ import net.runelite.client.plugins.PluginDescriptor;
  * KILL/DEATH; NPC animation changes emit ANIM and each new projectile emits PROJ (attack style,
  * stomps and the prayer-disabling attack as observations rather than cadence inference); NPC
  * scene entry/exit emits NPC_SPAWN/NPC_DESPAWN plus an NPC_SEEN sweep at raid entry (when a
- * demi-boss becomes visible - preloaded vs revealed-at-door-open - is answered offline). Every position carries five coord columns
+ * demi-boss becomes visible - preloaded vs revealed-at-door-open - is answered offline); every
+ * hitsplat emits HIT, player animation changes emit PANIM, player HP/prayer changes emit STAT
+ * (baseline at entry) and prayer toggles emit PRAYER delta tokens - the four streams that make a
+ * run's damage, method and prayer analysis self-contained (no Combat Logger needed). Every position carries five coord columns
  * {@code tplX\ttplY\tplane\trawX\trawY}: template (un-instanced, shares the combat log's frame -
  * the working frame for fusion) and raw (real instanced position, unique per tile - node dedup key).
  *
@@ -84,11 +95,17 @@ public class GauntletRecorderPlugin extends Plugin
 	@Inject
 	private GauntletRecorderConfig config;
 
+	// The two player vitals whose exact track the fight analysis needs (HP for damage/eat effects,
+	// prayer for drain/sip/zap effects) - other skills only move via xp, which STAT skips anyway.
+	private static final Skill[] TRACKED_SKILLS = {Skill.HITPOINTS, Skill.PRAYER};
+
 	private boolean inRaid = false;
 	private boolean inBoss = false;
 	private Path outFile;   // per-session file, created on first login (the name needs the player)
 	private Map<Integer, Integer> inv = new HashMap<>();   // inventory baseline for delta logging, per raid
 	private Map<Integer, Integer> worn = new HashMap<>();  // worn-equipment baseline (catches worn upgrades)
+	private final Map<Skill, int[]> lastStat = new EnumMap<>(Skill.class);  // {boosted, base} baseline per tracked skill
+	private Set<Prayer> activePrayers = EnumSet.noneOf(Prayer.class);       // prayer-delta baseline, per raid
 	// projectiles already logged - weak refs, entries vanish when the client drops the projectile
 	private final java.util.Set<Projectile> seenProjectiles =
 		java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
@@ -154,6 +171,17 @@ public class GauntletRecorderPlugin extends Plugin
 			sb.append(line("GAUNTLET_ENTER", ""));
 			inv = snapshot(client.getItemContainer(InventoryID.INV));    // inventory-delta baseline
 			worn = snapshot(client.getItemContainer(InventoryID.WORN));  // worn-equipment baseline
+			// STAT baseline at entry (the starting state the delta stream builds on); the prayer
+			// baseline just clears - any prayer already lit logs as a :1 token on this first tick.
+			lastStat.clear();
+			activePrayers = EnumSet.noneOf(Prayer.class);
+			for (Skill s : TRACKED_SKILLS)
+			{
+				int[] lv = {client.getBoostedSkillLevel(s), client.getRealSkillLevel(s)};
+				lastStat.put(s, lv);
+				sb.append(line("STAT", posActor(me.getWorldLocation())
+					+ "\t" + s.name() + "\t" + lv[0] + "\t" + lv[1]));
+			}
 			// NPCs already in scene before the raid varp flipped - their NpcSpawned events fired
 			// while the gate below still read 0, so sweep them once at entry (the entry board).
 			for (NPC npc : client.getNpcs())
@@ -179,6 +207,7 @@ public class GauntletRecorderPlugin extends Plugin
 		if (nowRaid)
 		{
 			sb.append(line("PLAYER", posActor(me.getWorldLocation())));
+			scanPrayers(sb, me);
 			for (NPC npc : client.getNpcs())
 			{
 				if (npc == null)
@@ -299,20 +328,131 @@ public class GauntletRecorderPlugin extends Plugin
 	}
 
 	/**
-	 * NPC animation stream - a raw observation per change, no interpretation. The Hunllef's attack
-	 * (8419), stomp (8420) and style-switch (8754 to-mage / 8755 to-range) animations are the ground
-	 * truth for attack style and stomp timing, which offline analysis otherwise has to infer from
-	 * hitsplat cadence; demi-boss and other NPC animations come along for free. Idle resets (-1)
-	 * are skipped. Player animations are not logged - the Combat Logger already records those.
+	 * Prayer-delta stream, scanned per tick against the client's live prayer state. One PRAYER line
+	 * per tick that anything toggled, {@code NAME:1}/{@code NAME:0} token per change (the INV-delta
+	 * shape). Tick resolution is the native resolution of prayer flicking, so nothing is lost by not
+	 * hooking varbits directly - and the enum names stay stable where raw varbit ids don't. Overheads
+	 * feed wrong-pray/chip attribution; Deadeye/Mystic Vigour feed the offense-uptime read; the zap's
+	 * prayer wipe shows up as a burst of :0 tokens on one tick.
+	 */
+	private void scanPrayers(StringBuilder sb, Player me)
+	{
+		StringBuilder tokens = new StringBuilder();
+		for (Prayer p : Prayer.values())
+		{
+			boolean now;
+			try
+			{
+				now = client.isPrayerActive(p);
+			}
+			catch (RuntimeException ignored)
+			{
+				continue;
+			}
+			if (now != activePrayers.contains(p))
+			{
+				tokens.append("\t").append(p.name()).append(":").append(now ? 1 : 0);
+				if (now)
+				{
+					activePrayers.add(p);
+				}
+				else
+				{
+					activePrayers.remove(p);
+				}
+			}
+		}
+		if (tokens.length() > 0)
+		{
+			sb.append(line("PRAYER", posActor(me.getWorldLocation()) + tokens));
+		}
+	}
+
+	/**
+	 * Hitsplat stream - every damage/heal splat on any actor in the raid, no interpretation. This is
+	 * the damage record the analysis previously needed the Combat Logger for: splats on NPCs = damage
+	 * dealt (accuracy, dealt totals, prep kill counting), splats on the player = damage taken (chip
+	 * vs over-cap, env-hit attribution joins these to the TORNADO/FLOORTILE contact streams). NPC id
+	 * and index are blank when the actor is the player (the PROJ convention); the mine flag is the
+	 * client's own attribution of who dealt the splat.
+	 */
+	@Subscribe
+	public void onHitsplatApplied(HitsplatApplied event)
+	{
+		if (!inRaid)
+		{
+			return;
+		}
+		Actor a = event.getActor();
+		String npcId = a instanceof NPC ? String.valueOf(((NPC) a).getId()) : "";
+		String npcIndex = a instanceof NPC ? String.valueOf(((NPC) a).getIndex()) : "";
+		Hitsplat h = event.getHitsplat();
+		write(line("HIT", posActor(a.getWorldLocation())
+			+ "\t" + npcId + "\t" + npcIndex
+			+ "\t" + h.getHitsplatType() + "\t" + h.getAmount() + "\t" + (h.isMine() ? 1 : 0)));
+	}
+
+	/**
+	 * Player vitals stream - boosted/base HP and Prayer on change, plus a baseline at raid entry.
+	 * StatChanged also fires on pure xp gain, so identical levels are skipped; what remains is the
+	 * exact HP/prayer track (eat/sip effects, drain, the zap's prayer hit) that the fight analysis
+	 * previously reconstructed from the Combat Logger's stat rows.
+	 */
+	@Subscribe
+	public void onStatChanged(StatChanged event)
+	{
+		if (!inRaid)
+		{
+			return;
+		}
+		Skill s = event.getSkill();
+		if (s != Skill.HITPOINTS && s != Skill.PRAYER)
+		{
+			return;
+		}
+		int[] now = {event.getBoostedLevel(), event.getLevel()};
+		int[] old = lastStat.get(s);
+		if (old != null && old[0] == now[0] && old[1] == now[1])
+		{
+			return;   // xp-only change, levels unmoved
+		}
+		lastStat.put(s, now);
+		Player me = client.getLocalPlayer();
+		write(line("STAT", posActor(me == null ? null : me.getWorldLocation())
+			+ "\t" + s.name() + "\t" + now[0] + "\t" + now[1]));
+	}
+
+	/**
+	 * Animation streams - a raw observation per change, no interpretation. NPC changes emit ANIM: the
+	 * Hunllef's attack (8419), stomp (8420) and style-switch (8754 to-mage / 8755 to-range) animations
+	 * are the ground truth for attack style and stomp timing, which offline analysis otherwise has to
+	 * infer from hitsplat cadence; demi-boss and other NPC animations come along for free. The local
+	 * player's changes emit PANIM - attack animations are what the method/wasted-attack analysis reads
+	 * (bow/staff/halberd are distinct ids), and were the last stream still requiring the Combat Logger.
+	 * Idle resets (-1) are skipped on both.
 	 */
 	@Subscribe
 	public void onAnimationChanged(AnimationChanged event)
 	{
-		if (!inRaid || !(event.getActor() instanceof NPC))
+		if (!inRaid)
 		{
 			return;
 		}
-		NPC npc = (NPC) event.getActor();
+		Actor a = event.getActor();
+		if (a == client.getLocalPlayer() && a != null)
+		{
+			int anim = a.getAnimation();
+			if (anim >= 0)
+			{
+				write(line("PANIM", posActor(a.getWorldLocation()) + "\t" + anim));
+			}
+			return;
+		}
+		if (!(a instanceof NPC))
+		{
+			return;
+		}
+		NPC npc = (NPC) a;
 		int anim = npc.getAnimation();
 		if (anim >= 0)
 		{
